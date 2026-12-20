@@ -1,0 +1,51 @@
+[package]
+license-file = "../../LICENSE"
+name = "document"
+version = "0.1.0"
+edition = "2021"
+
+[lints]
+workspace = true
+
+# The authored-truth crate: the scene graph, authoring producers, 2D sketches,
+# serializable intents, and inverse-command undo stack. It contains what the user
+# authors, without evaluation, display, or wgpu concerns. Its one-way dependency
+# edge is `voxel_core <- document <- the rest of the app`; the boundary prevents
+# document code from importing runtime evaluation or rendering systems.
+
+[dependencies]
+# Authored block/voxel measurements, dimension algebra, and exact-rational expressions.
+parametric = { path = "../parametric" }
+# The foundational value vocabulary (one layer down): the resolved Voxel + sparse
+# VoxelGrid, the ShapeKind tag + signed-distance functions the producers sample, the
+# BlockId / CellKey / MaterialChoice palette, the absolute-voxel box + leaf index, and
+# the blocks/voxels units core.
+voxel_core = { path = "../voxel_core" }
+# The pure CS/math substrate library. The producers name substrate's PerlinNoise /
+# SmallRng (the debug-cloud + sketch noise) and re-export its CSG FieldInterval /
+# FieldClassification at the producer seam.
+substrate = { path = "../substrate" }
+# The vector/matrix algebra the producers and sketch geometry are written in; matched
+# to the workspace version so values cross the boundary without conversion.
+glam = "0.33.1"
+# Derive Serialize/Deserialize for the persisted authored document (Scene, Node,
+# Sketch, SdfShape, Intent, Command…).
+serde = { version = "1", features = ["derive"] }
+# Data-parallel producer resolution (the SDF sampling + cloud fill run under rayon).
+rayon = "1"
+# Profiling facade (no-op unless a backend feature like the app's `tracy` is enabled).
+# The producers mark their resolve zones (`profiling::scope!`); cargo feature
+# unification routes them through the same backend the app selects.
+profiling = "1"
+
+[features]
+# The dense whole-region resolve oracle is test-only; production builds use the
+# sparse runtime path.
+oracle = []
+# Test-only helpers shared by the document and application test suites.
+test-support = []
+
+[dev-dependencies]
+# The SdfShape / NodeTransform serde round-trip tests assert the authored document
+# survives JSON.
+serde_json = "1"

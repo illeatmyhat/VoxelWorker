@@ -1,0 +1,19 @@
+/target
+**/*.rs.bk
+Cargo.lock.orig
+
+# Headless capture output (verification screenshots are regenerated, not committed
+# except curated goldens under tests/golden/)
+/shots/
+*.tmp.png
+
+# Claude Code local state: agent worktrees, fable advice ledger
+.claude/
+
+# OS / editor
+Thumbs.db
+.DS_Store
+.vscode/
+.idea/
+/experimental
+diagen.exe

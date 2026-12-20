@@ -1,0 +1,230 @@
+[package]
+license-file = "LICENSE"
+name = "voxel_worker"
+version = "0.1.0"
+edition = "2021"
+
+# Root-package workspace: the app crate stays here at `src/`; the other members are
+# the libraries the app depends on — `crates/substrate` (pure CS/math), `crates/camera`
+# (viewing + projective geometry), `crates/raycast` (ray–volume traversal), and
+# `crates/voxel_core` (the foundational value vocabulary, one layer above substrate).
+# The dependency direction (app -> voxel_core -> substrate/camera/raycast, never the
+# reverse; camera -> substrate, raycast -> substrate; camera and raycast never each
+# other) is compile-enforced by the crate split. See docs/architecture/data-structures.md
+# (the "Substrate" section) and docs/design/per-layer-crates-extraction-map.md for the
+# boundary law.
+#
+# `crates/snapshot_derive` is the odd member out and the workspace's first proc-macro
+# crate. It is build-time — it runs inside the compiler and links into no
+# binary — so it sits outside the layer stack rather than at some level of it, and the
+# downward-only flow law has nothing to say about it. Its companion `crates/snapshot`
+# holds the vocabulary the derive names (a proc-macro crate can export only macros) and
+# is a leaf beside `substrate`: it depends on nothing and names no domain type.
+[workspace]
+members = [".", "crates/snapshot", "crates/snapshot_derive", "crates/substrate", "crates/parametric", "crates/camera", "crates/raycast", "crates/voxel_core", "crates/document", "crates/evaluation", "crates/assets", "crates/display", "crates/interchange", "crates/work", "crates/ui", "crates/shot"]
+
+[workspace.lints.clippy]
+pedantic = { level = "deny", priority = -1 }
+nursery = { level = "deny", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+indexing_slicing = "deny"
+arithmetic_side_effects = "deny"
+unreachable = "deny"
+unimplemented = "deny"
+unchecked_time_subtraction = "deny"
+todo = "deny"
+string_slice = "deny"
+panic_in_result_fn = "deny"
+panic = "deny"
+exit = "deny"
+as_conversions = "deny"
+
+[workspace.lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+
+[lints]
+workspace = true
+
+[lib]
+name = "voxel_worker"
+path = "src/lib.rs"
+
+[[bin]]
+name = "voxel_worker"
+path = "src/main.rs"
+
+[[bin]]
+name = "design_reference"
+path = "src/bin/design_reference/main.rs"
+# The Signal style guide, painted by the shipping tokens and glyphs rather than
+# restated: the palette comes from `ui::signal_theme`, the icons from `ui::icons`,
+# and the widgets through the app's own `egui::Style`. It links no document, no
+# evaluator and no 3D pipeline — one window, one surface, one egui pass — so it
+# needs no feature gate and stays buildable on a GPU-less checkout of the tree
+# (it does want a presentable adapter to RUN, like the app itself).
+
+[features]
+default = []
+# NOTE: there is no `gpu` feature. The GPU-device-dependent integration tests are ALWAYS
+# compiled and decide at runtime via `voxel_worker::gpu::adapter_available()`, skipping
+# loudly on a machine without an adapter. A test that skips loudly beats one that
+# disappears at compile time — the old feature made the golden suite pass vacuously
+# whenever someone ran it without the flag.
+#
+# NOTE: there is no `oracle` feature either, and no `shot` bin. `shot` is its own package
+# (`crates/shot`) that names `document/oracle` + `evaluation/oracle` as ORDINARY dependency
+# features. It moved for the same reason the `gpu` feature died: as a bin here it needed
+# `required-features = ["oracle"]`, which made a plain `cargo test` SKIP building it while
+# `golden.rs` still found a stale `shot.exe` via the compile-time `CARGO_BIN_EXE_shot` — so
+# the golden suite passed vacuously. Cargo always builds a package's own bins before its
+# integration tests, so `golden.rs` living beside `shot` makes that trap impossible. This
+# crate's own tests still reach the dense oracles through the dev-dependencies below.
+# Opt-in CPU frame profiling via the Tracy backend (zones + frame marks).
+# OFF by default: with the feature absent the `profiling` facade compiles to
+# no-ops and `tracy-client` (and its C/C++ `tracy-client-sys`) is NOT pulled in.
+# Run with: `cargo run --features tracy` and connect the Tracy profiler app.
+# See docs/profiling.md for the exact matching Tracy app version.
+tracy = ["profiling/profile-with-tracy", "dep:tracy-client"]
+
+[dependencies]
+# The authored-quantity layer: the blocks/voxels `Measurement`, the dimension
+# algebra, and the exact-rational expression language.
+parametric = { path = "crates/parametric" }
+# The pure CS/math substrate library (this workspace's other member). Carries no
+# domain types; see docs/architecture/data-structures.md ("Substrate").
+substrate = { path = "crates/substrate" }
+# The foundational value-vocabulary library (one layer above substrate): the resolved
+# voxel cell + sparse grid, the recenter frame, the SDF value functions, the block
+# palette id / cell-key codec, the absolute-voxel box + leaf index, and the units core.
+# Depends only on glam + serde + substrate. See docs/architecture/01-document.md.
+voxel_core = { path = "crates/voxel_core" }
+# The authored-TRUTH library (one layer above voxel_core): the scene graph, the
+# producers (SdfShape / sketch solid / debug clouds), the 2D sketch, the Intent
+# mutation boundary, and the inverse-command undo stack. Imports no evaluation/
+# display/wgpu. See docs/architecture/01-document.md.
+document = { path = "crates/document" }
+# The EVALUATION library (one layer above document): the one evaluator — the residency +
+# per-chunk resolve store, the boundary-aware two-layer chunk + block classifier, the
+# sparse chunk codec, the out-of-core spill store, and the boundary cuboid decomposition.
+# Consumes the document, produces the classified boundary set; imports no display/work/
+# shell. See docs/architecture/02-evaluation.md.
+evaluation = { path = "crates/evaluation" }
+# The ASSETS library (a pure-CPU leaf below the domain layers): pluggable block-texture content
+# sourcing + image decode. It scans a game install / picked folder for chiselable block textures,
+# groups them, resolves per-face maps from Vintage Story's lenient block JSON, and decodes the
+# chosen PNGs to RGBA. Links no wgpu/egui and names no domain crate; display/work/shell import it
+# downward. See docs/design/per-layer-crates-extraction-map.md.
+assets = { path = "crates/assets" }
+# The DISPLAY library (one layer above evaluation): the ONLY crate that links wgpu. Every GPU
+# sink — the cuboid mesher, the brick field + raymarch, the material atlas, the block palette,
+# the asset packs, the render pipelines — lives here; it consumes the evaluation layer's
+# classified two-layer chunks and produces pixels. The device/queue are handed in from the
+# shell; it imports no work/shell. The engagement orchestrator/routing (which OWN the async
+# workers) are work-layer and stay in this app crate for now. See docs/architecture/03-display.md.
+display = { path = "crates/display" }
+# The INTERCHANGE library (one layer above evaluation, parallel to display): the HEADLESS export
+# sink. It serializes the evaluated boundary set to external formats — today the MagicaVoxel `.vox`
+# writer — and NEVER links wgpu/egui/winit (export is CPU-owned truth; a headless build exports the
+# same bytes). That no-wgpu law is what earns it its own crate over a `display` module. It imports
+# no display/work/shell. See docs/architecture/README.md (laws 4 + 6, the Derivations layer).
+interchange = { path = "crates/interchange" }
+# The WORK library (one layer above display + interchange): the async worker pool + the engagement
+# state machine that coordinates evaluation -> display -> pixels (tempos, generations, staleness) and
+# owns the device-driving orchestrator. Links wgpu deliberately (builds/drives GPU resources
+# off-thread); imports no shell. The app's `gpu` feature forwards to `work/gpu`. See
+# docs/architecture/04-work.md.
+work = { path = "crates/work" }
+# The viewing + projective-geometry library (orbit rig, projection, ViewCube,
+# screen→ray unprojection, frustum culling). wgpu-free graphics mathematics;
+# depends only on glam + substrate.
+camera = { path = "crates/camera" }
+# The ray–volume traversal library (Amanatides–Woo DDA at block and voxel scale,
+# hierarchical empty-space skip, slab entry, ViewCube element picking). wgpu-free
+# graphics mathematics; depends only on glam + substrate. The CPU brick march and the
+# WGSL raymarch shader are its domain adapter and GPU mirror respectively.
+raycast = { path = "crates/raycast" }
+# The UI library (the panel slice of the Shell layer): the egui inspector panel that reads the
+# authored document and emits Intents, plus the UI-facing block-palette state. Links egui + the
+# domain crates (document, voxel_core, camera) it reads — NEVER wgpu/egui-wgpu/display: rendering
+# the scene is display's job, and palette thumbnails arrive as already-registered egui::TextureIds
+# the shell hands in. The GPU/asset half of the palette stays in the shell's PaletteHost. See
+# docs/architecture/README.md (the Shell layer, laws 3 + 4).
+ui = { path = "crates/ui" }
+# The state-classification vocabulary. `AppConfig` is the one persistence
+# artifact the shell writes today — config, project and repro dump wearing three hats — so
+# each of its fields declares which of those artifacts it will belong to once they are
+# separated, and a field that declares nothing does not compile.
+snapshot = { path = "crates/snapshot" }
+winit = "0.30.13"
+wgpu = "29.0.3"
+# `serde` so the keyboard-shortcut settings persist `egui::KeyboardShortcut` itself rather than a
+# hand-written mirror of the key enum. Enabled from the SHELL, not from `ui` — feature unification
+# hands the impls to every crate, so `ui` keeps a serde-free manifest.
+egui = { version = "0.34.3", features = ["serde"] }
+egui-wgpu = "0.34.3"
+egui-winit = "0.34.3"
+glam = "0.33.1"
+bytemuck = { version = "1.25", features = ["derive"] }
+pollster = "0.4"
+image = "0.25"
+rfd = "0.17"
+walkdir = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rayon = "1"
+# Profiling facade (no-op unless a backend feature like `tracy` is enabled).
+profiling = "1"
+# Tracy backend client, only compiled under `--features tracy`. Pinned EXACTLY:
+# `profiling 1.0.18`'s `profile-with-tracy` requires `tracy-client = "0.18"`, and
+# `tracy-client 0.18.4` (via tracy-client-sys 0.28.0) targets the Tracy profiler
+# app **v0.13.1** — protocols are version-locked, so the pin keeps the documented
+# app version deterministic (see docs/profiling.md).
+tracy-client = { version = "=0.18.4", optional = true }
+
+[dev-dependencies]
+dot_vox = "5"
+# Turn on the document crate's `oracle` feature for TEST builds only (dev-deps are
+# absent from production `cargo build`). This makes the dense `Scene::resolve_region`
+# oracle visible to the app-crate parity tests (`cargo test --lib`) without leaking the
+# O(volume) resolver into shipped binaries.
+document = { path = "crates/document", features = ["oracle", "test-support"] }
+# Turn on the evaluation crate's `oracle` + `test-support` features for TEST builds only.
+# `oracle` makes the dense `Store::resolve_region` / `resolve_region_two_layer` resolvers
+# visible to the app-crate re-exports + parity tests; `test-support` exposes the
+# `expand_resident_chunks_into_grid` oracle expander the `AppCore` grid-overlay test reaches
+# across the boundary. Dev-deps are absent from production `cargo build`.
+evaluation = { path = "crates/evaluation", features = ["oracle", "test-support"] }
+
+# Optimize DEBUG/TEST codegen. `debug_assertions` stay ON, so the gate keeps every
+# invariant check and its semantics are unchanged — this only changes how the code is
+# compiled, not what it asserts.
+#
+# Why: the gate is dominated by O(volume) oracle-parity tests that materialise dense voxel
+# sets and diff them against the streaming path. Unoptimized, those are pathological —
+# `streamed_vox_export_dissolves_6m_cap_on_large_solid` walks 800³ = 5.1e8 voxels and took
+# 277 s of a ~420 s workspace run on its own. Measured 2026-07-18:
+#
+#   warm `cargo test --workspace`   ~420 s  ->  25.4 s   (16.5x)
+#   that one test                    277 s  ->  22.7 s   (12.2x)
+#   full `interchange` suite         410 s  ->   1.7 s
+#
+# Cost is small and falls on incremental rebuilds: leaf-crate touch 0.7 s -> 0.9 s, a deep
+# `substrate -> interchange` chain 2.3 s -> 2.8 s (~+20%). opt-level 1 was also measured —
+# 29.9 s on the heavy test vs 22.7 s at level 2 — and level 2 won on runtime for
+# indistinguishable build cost.
+#
+# Deliberately NOT done: shrinking that test. At opt-level 2 it costs ~23 s, and cutting it
+# to 304³ saved only a further 5.7 s of gate time while weakening its claim from "85x past
+# the dense 6M cap" to "4.7x". The measurement is not worth the coverage.
+#
+# `[profile.dev]` also covers ordinary debug builds of the app itself, which is a side
+# benefit here: a voxel renderer at opt-level 0 is painful to actually run.
+[profile.dev]
+opt-level = 2
+
+# `cargo test` builds the crate UNDER TEST with this profile and its dependencies (including
+# workspace members) with `[profile.dev]` above — both are needed, since the hot loops live
+# in dependency crates (`evaluation`, `document`, `voxel_core`).
+[profile.test]
+opt-level = 2
